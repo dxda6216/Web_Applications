@@ -601,7 +601,7 @@ function render(){const R=state.res;if(!R)return;const th=themeColors(isDark());
 function renderPlot(th){const R=state.res;if(state.tab==='report')return;const p=buildPlot(state.tab,R,th);
   $('plotHost').innerHTML=wrapSVG(p.body,p.w,p.h);state.geom=p.geom;}
 function renderTable(th){const R=state.res,act=R.active;const tbl=$('sumTable');
-  if(!act.length){tbl.innerHTML='<tr><td class="na">No conditions selected.</td></tr>';return;}
+  if(!act.length){tbl.innerHTML=`<tr><td class="na">${R.groups.length?'No conditions selected.':'No results yet. Paste data or load a file to begin.'}</td></tr>`;return;}
   const cis=act.filter(g=>g.fit.ok).flatMap(g=>Number.isFinite(g.fit.ciLo)?[g.fit.ciLo,g.fit.ciHi]:[g.fit.q10]);
   let a=Math.min(1,...cis),b=Math.max(1,...cis);const pad=(b-a)*.08||.05;a-=pad;b+=pad;const FW=170,FH=20,fx2=v=>4+(v-a)/(b-a)*(FW-8);
   let h=`<thead><tr><th>Condition</th><th class="num">n</th><th class="num">Q10 ± SE</th><th class="num">95% CI</th><th><span style="display:flex;justify-content:space-between;width:${FW}px;font-weight:400"><span>${a.toFixed(2)}</span><span>Q10</span><span>${b.toFixed(2)}</span></span></th><th class="num">τb ± SE (h)</th><th class="num">R²</th><th class="num">Ea (from Q10)<br>kJ/mol</th><th class="num">Ea (regression)<br>kJ/mol</th></tr></thead><tbody>`;
@@ -795,7 +795,7 @@ new MutationObserver(render).observe(document.documentElement,{attributes:true,a
   host.addEventListener('pointercancel',()=>{if(drag){drag.rect.remove();drag=null;}});
   host.addEventListener('dblclick',()=>{if($('rangeOn').checked){$('rangeOn').checked=false;compute();}});})();
 
-$('data').value=EXAMPLE;compute();
+compute();
 </script>
 </body>
 </html>
