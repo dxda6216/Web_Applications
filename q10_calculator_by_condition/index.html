@@ -130,6 +130,16 @@ details.box p,details.box li{font-size:14px;max-width:72ch}
       </section>
 
       <section class="box">
+        <h2>Session</h2>
+        <p class="hint">Save the data and every setting as a JSON file. Load the file later to restore the session exactly as it was.</p>
+        <div class="row">
+          <button id="btnSaveJson" type="button">Save session (JSON)</button>
+          <label class="btn">Load session (JSON)…<input type="file" id="jsonFile" accept=".json,application/json"></label>
+        </div>
+        <p id="sessionStatus" class="status"></p>
+      </section>
+
+      <section class="box">
         <h2>Base temperature</h2>
         <p class="hint">The temperature at which τ<sub>b</sub> is reported, shared by all conditions. Q10 and R² do not depend on it.</p>
         <div class="row">
@@ -241,6 +251,8 @@ details.box p,details.box li{font-size:14px;max-width:72ch}
         <p>Frequency is 24/period (day⁻¹). The Arrhenius plot shows ln(frequency) against 1000/T (K). “Ea (from Q10)” is Ea ≈ R·T₁·T₂·ln Q10 / 10, with T₁ and T₂ the lowest and highest fitted temperatures in kelvin. “Ea (regression)” comes from the slope of a straight-line regression of ln(frequency) on 1000/T.</p>
         <h3>Polynomial fit</h3>
         <p>Optionally, a polynomial of period on temperature (degree 1–6) is fitted to each condition by ordinary least squares, using all of that condition’s data or only the data between its own Low and High. It does not affect the Q10 fit. The curve is drawn over the condition’s full temperature span, extended by 10% on each side (outside the fitted data this is an extrapolation). The report lists the equation, coefficients with standard errors, R², adjusted R² and the residual standard error; ticking “Include fitted curves” in the Report settings adds 200 calculated points of each Q10 and polynomial curve per condition. A fit needs at least degree + 1 distinct temperatures, and standard errors need more points than coefficients.</p>
+        <h3>Saving and loading a session</h3>
+        <p><strong>Save session (JSON)</strong> writes the data, every setting, the conditions you have unticked and the open tab to a JSON file. <strong>Load session (JSON)…</strong> restores all of them. Settings missing from the file, or with invalid values, are set to their defaults. The file is plain text: the data are stored one row per line, and you can edit the file in a text editor.</p>
         <h3>Input format</h3>
         <p>Tab-delimited input is recommended (paste three columns straight from Excel). Comma and semicolon delimiters also work; quote condition names that contain commas. Avoid space-delimited input, because a blank period cannot be told apart from the condition name. Rows with an empty condition are grouped as “(no label)”.</p>
         <h3>Reference</h3>
@@ -706,6 +718,61 @@ document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',
 let timer;const schedule=()=>{clearTimeout(timer);timer=setTimeout(compute,250);};
 ['data','baseCustom','rangeLo','rangeHi','plotTitle','axTlo','axThi','axPlo','axPhi','polyLo','polyHi'].forEach(id=>$(id).addEventListener('input',schedule));
 ['baseMode','rangeOn','showArr','minor','minorN','axT','axP','repData','repCurves','polyOn','polyDeg','polyRange'].forEach(id=>$(id).addEventListener('change',compute));
+/* ---------- session (JSON) ---------- */
+const SESSION_APP='q10_calculator_by_condition',SESSION_VER=1;
+const FIELDS=[
+  ['base_temperature.mode','baseMode','select'],['base_temperature.custom_C','baseCustom','num'],
+  ['fit_range.enabled','rangeOn','bool'],['fit_range.low_C','rangeLo','num'],['fit_range.high_C','rangeHi','num'],
+  ['figure.title','plotTitle','text'],['figure.arrhenius_regression_lines','showArr','bool'],
+  ['figure.minor_ticks.enabled','minor','bool'],['figure.minor_ticks.per_interval','minorN','select'],
+  ['figure.temperature_axis.fixed','axT','bool'],['figure.temperature_axis.min_C','axTlo','num'],['figure.temperature_axis.max_C','axThi','num'],
+  ['figure.period_axis.fixed','axP','bool'],['figure.period_axis.min_h','axPlo','num'],['figure.period_axis.max_h','axPhi','num'],
+  ['polynomial.enabled','polyOn','bool'],['polynomial.degree','polyDeg','select'],
+  ['polynomial.range.enabled','polyRange','bool'],['polynomial.range.low_C','polyLo','num'],['polynomial.range.high_C','polyHi','num'],
+  ['report.include_data','repData','bool'],['report.include_fitted_curves','repCurves','bool']];
+function readField(id,kind){const el=$(id);
+  if(kind==='bool')return el.checked;
+  if(kind==='num'){const v=el.value.trim();if(v==='')return null;const n=Number(v);return Number.isFinite(n)?n:null;}
+  if(kind==='select')return /^\d+$/.test(el.value)?+el.value:el.value;
+  return el.value;}
+function writeField(id,kind,val){const el=$(id);
+  if(kind==='bool'){if(typeof val!=='boolean')return false;el.checked=val;return true;}
+  if(kind==='num'){if(val===null||val===''){el.value='';return true;}if(typeof val!=='number'||!Number.isFinite(val))return false;el.value=String(val);return true;}
+  if(kind==='select'){const s=String(val);if(![...el.options].some(o=>o.value===s))return false;el.value=s;return true;}
+  if(typeof val!=='string')return false;el.value=val;return true;}
+const getPath=(o,p)=>p.split('.').reduce((a,k)=>a!=null&&typeof a==='object'?a[k]:undefined,o);
+function setPath(o,p,v){const ks=p.split('.');let a=o;ks.slice(0,-1).forEach(k=>{a=a[k]??(a[k]={});});a[ks[ks.length-1]]=v;}
+const DEFAULTS=Object.fromEntries(FIELDS.map(([,id,k])=>[id,readField(id,k)]));
+function buildSession(){const settings={};for(const [p,id,k] of FIELDS)setPath(settings,p,readField(id,k));
+  return {app:SESSION_APP,format_version:SESSION_VER,saved_at:new Date().toISOString(),settings,
+    hidden_conditions:[...state.visible].filter(([,v])=>!v).map(([k])=>k),view_tab:state.tab,
+    data:$('data').value.replace(/\r\n?/g,'\n').split('\n')};}
+function applySession(obj){
+  if(!obj||typeof obj!=='object'||Array.isArray(obj))throw new Error('This file does not contain a saved session.');
+  if(obj.app!==undefined&&obj.app!==SESSION_APP)throw new Error('This JSON file was saved by a different app.');
+  if(obj.settings===undefined&&obj.data===undefined)throw new Error('This file does not contain a saved session.');
+  const notes=[];
+  if(typeof obj.format_version==='number'&&obj.format_version>SESSION_VER)notes.push('It was saved by a newer version of the app; unknown settings were ignored.');
+  if(Array.isArray(obj.data)&&obj.data.every(s=>typeof s==='string'))$('data').value=obj.data.join('\n');
+  else if(typeof obj.data==='string')$('data').value=obj.data;
+  else{$('data').value='';notes.push('It contains no data.');}
+  let bad=0;
+  for(const [p,id,k] of FIELDS){const v=getPath(obj.settings,p);if(v===undefined||!writeField(id,k,v)){writeField(id,k,DEFAULTS[id]);if(v!==undefined)bad++;}}
+  if(bad)notes.push(`${bad} setting${bad>1?'s were':' was'} not valid and reset to the default.`);
+  state.visible.clear();
+  if(Array.isArray(obj.hidden_conditions))for(const g of obj.hidden_conditions)if(typeof g==='string')state.visible.set(g,false);
+  compute();
+  setTab(['period','freq','arrh','report'].includes(obj.view_tab)?obj.view_tab:'period');
+  return notes;}
+function sessionMsg(html){$('sessionStatus').innerHTML=html;}
+$('btnSaveJson').onclick=()=>{const name=`q10_session_${stamp()}.json`;saveFile(name,JSON.stringify(buildSession(),null,2),'application/json');sessionMsg('Saved as '+esc(name)+'.');};
+$('jsonFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const r=new FileReader();
+  r.onload=()=>{let obj;try{obj=JSON.parse(String(r.result));}catch{sessionMsg(`<span class="w">${esc(f.name)} is not a valid JSON file.</span>`);return;}
+    try{const notes=applySession(obj);const when=typeof obj.saved_at==='string'&&!isNaN(Date.parse(obj.saved_at))?` (saved ${new Date(obj.saved_at).toLocaleString()})`:'';
+      sessionMsg(`Loaded ${esc(f.name)}${esc(when)}.`+(notes.length?` <span class="w">${esc(notes.join(' '))}</span>`:''));toast('Session loaded');}
+    catch(err){sessionMsg(`<span class="w">${esc(f.name)}: ${esc(err.message)}</span>`);}};
+  r.onerror=()=>sessionMsg(`<span class="w">Could not read ${esc(f.name)}.</span>`);r.readAsText(f);});
+
 $('btnExample').onclick=()=>{$('data').value=EXAMPLE;state.visible.clear();compute();};
 $('btnClear').onclick=()=>{$('data').value='';state.visible.clear();compute();$('data').focus();};
 $('btnAll').onclick=()=>{$('rangeOn').checked=false;compute();};
